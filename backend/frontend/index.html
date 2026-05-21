@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="uk">
+	<head>
+		<meta charset="UTF-8">
+			<title>POS-Термінал</title>
+			<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+				<style>
+					body {
+					background-color: #f4f6f9;
+					font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+					}
+					.header-top {
+					background: linear-gradient(135deg, #ff7e5f, #feb47b);
+					color: white;
+					padding: 15px 0;
+					box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+					}
+					/* Стилі для карток товарів */
+					.product-card {
+					border: none;
+					border-radius: 15px;
+					transition: transform 0.2s, box-shadow 0.2s;
+					cursor: pointer;
+					background: white;
+					box-shadow: 0 2px 8px rgba(0,0,0,0.05);
+					}
+					.product-card:hover {
+					transform: translateY(-5px);
+					box-shadow: 0 8px 16px rgba(0,0,0,0.15);
+					border: 2px solid #ff7e5f;
+					}
+					.product-title {
+					font-size: 1.1rem;
+					font-weight: 600;
+					color: #333;
+					}
+					.product-price {
+					font-size: 1.3rem;
+					font-weight: bold;
+					color: #28a745;
+					}
+					/* Стилі для каси (закріплюємо її справа) */
+					.receipt-container {
+					background: white;
+					border-radius: 15px;
+					box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+					position: sticky;
+					top: 20px; /* Залишається на місці при прокрутці */
+					}
+					.receipt-header {
+					background: #343a40;
+					color: white;
+					border-radius: 15px 15px 0 0;
+					padding: 15px;
+					text-align: center;
+					font-weight: bold;
+					letter-spacing: 1px;
+					}
+					.receipt-list {
+					max-height: 400px;
+					overflow-y: auto;
+					}
+					.receipt-item {
+					border-left: none;
+					border-right: none;
+					border-radius: 0 !important;
+					font-size: 0.95rem;
+					}
+					.total-block {
+					background: #f8f9fa;
+					border-radius: 0 0 15px 15px;
+					padding: 20px;
+					}
+					.total-price-text {
+					font-size: 1.8rem;
+					font-weight: bold;
+					color: #dc3545;
+					}
+				</style>
+			</head>
+	<body>
+
+		<div class="header-top mb-4">
+			<div class="container d-flex justify-content-between align-items-center">
+				<h3 class="m-0">🛒 Касовий термінал v2.0</h3>
+				<span class="badge bg-light text-dark fs-6">Касир: Admin (Каса #1)</span>
+			</div>
+		</div>
+
+		<div class="container">
+			<div class="row">
+				<div class="col-md-8">
+					<h4 class="mb-3 text-muted">Каталог товарів</h4>
+					<div class="row" id="products-list">
+						<div class="text-center mt-5">
+							<div class="spinner-border text-warning" role="status"></div>
+							<p class="text-muted mt-2">Завантаження бази даних...</p>
+						</div>
+					</div>
+				</div>
+
+				<div class="col-md-4">
+					<div class="receipt-container">
+						<div class="receipt-header">
+							🧾 ПОТОЧНИЙ ЧЕК
+						</div>
+						<ul class="list-group receipt-list" id="receipt">
+							<li class="list-group-item text-muted text-center py-4" id="empty-cart-msg">
+								<i>🛒 Відскануйте перший товар...</i>
+							</li>
+						</ul>
+						<div class="total-block">
+							<div class="d-flex justify-content-between align-items-center mb-3">
+								<span class="fs-5 text-muted">До сплати:</span>
+								<span class="total-price-text">
+									<span id="total-price">0.00</span> ₴
+								</span>
+							</div>
+							<div class="d-grid gap-2">
+								<button class="btn btn-warning btn-lg fw-bold text-dark" onclick="window.print()">
+									🖨️ Друк чека
+								</button>
+								<button class="btn btn-success btn-lg fw-bold" onclick="processPayment()">
+									💳 ОПЛАТИТИ
+								</button>
+							</div>
+						</div>
+					</div>
+				</div>
+			</div>
+		</div>
+
+		<script>
+			const API_URL = 'http://localhost:8000/api/products/';
+			let total = 0;
+			let cartItems = 0; // Лічильник товарів
+
+			// Функція для генерації звуку "Пік" сканера (Web Audio API)
+			function playScanBeep() {
+			const AudioContext = window.AudioContext || window.webkitAudioContext;
+			if (!AudioContext) return; // Якщо браузер дуже старий
+
+			const ctx = new AudioContext();
+			const oscillator = ctx.createOscillator();
+			const gainNode = ctx.createGain();
+
+			oscillator.connect(gainNode);
+			gainNode.connect(ctx.destination);
+
+			oscillator.type = 'sine'; // Тип звуку (чистий тон)
+			oscillator.frequency.setValueAtTime(1200, ctx.currentTime); // Висота звуку (як у каси)
+			gainNode.gain.setValueAtTime(0.1, ctx.currentTime); // Гучність (10%)
+
+			oscillator.start();
+			oscillator.stop(ctx.currentTime + 0.1); // Звучить рівно 0.1 секунди
+			}
+
+			// Отримуємо товари з бекенду
+			fetch(API_URL)
+			.then(response => response.json())
+			.then(products => {
+			const list = document.getElementById('products-list');
+			list.innerHTML = '';
+
+			if(products.length === 0) {
+			list.innerHTML = '<div class="alert alert-danger w-100">У базі немає товарів. Створіть їх через Swagger API!</div>';
+			return;
+			}
+
+			products.forEach(product => {
+			// Тепер вся картка клікабельна!
+			const card = `
+			<div class="col-lg-4 col-md-6 mb-4">
+				<div class="card product-card h-100 p-3" onclick="addToCart('${product.name}', ${product.price})">
+					<div class="text-center mb-2 fs-1">🛍️</div>
+					<h5 class="product-title text-center">${product.name}</h5>
+					<div class="mt-auto text-center">
+						<span class="product-price">${product.price} ₴</span>
+					</div>
+				</div>
+			</div>
+			`;
+			list.innerHTML += card;
+			});
+			})
+			.catch(error => {
+			console.error('Помилка:', error);
+			document.getElementById('products-list').innerHTML = '<div class="alert alert-danger w-100">Помилка підключення до сервера. Перевірте, чи працює Docker!</div>';
+			});
+
+			// Функція додавання в чек
+			function addToCart(name, price) {
+			playScanBeep(); // Граємо звук
+
+			const receipt = document.getElementById('receipt');
+			const emptyMsg = document.getElementById('empty-cart-msg');
+
+			if (emptyMsg) {
+			emptyMsg.remove(); // Прибираємо напис про порожній чек
+			}
+
+			cartItems++;
+			// Додаємо товар у список
+			receipt.innerHTML += `
+			<li class="list-group-item receipt-item d-flex justify-content-between align-items-center">
+				<span>${cartItems}. ${name}</span>
+				<strong>${parseFloat(price).toFixed(2)} ₴</strong>
+			</li>`;
+
+			total += parseFloat(price);
+			document.getElementById('total-price').innerText = total.toFixed(2);
+
+			// Автоматично прокручуємо чек вниз, якщо багато товарів
+			receipt.scrollTop = receipt.scrollHeight;
+			}
+
+			// Функція оплати та очищення корзини
+			function processPayment() {
+			if (total === 0) {
+			alert('Помилка: Чек порожній! Відскануйте хоча б один товар.');
+			return;
+			}
+
+			// Показуємо успішне повідомлення
+			alert(`Оплата на суму ${total.toFixed(2)} ₴ пройшла успішно!\nЗміна закрита, чек очищено.`);
+
+			// ОЧИЩАЄМО КОРЗИНУ
+			total = 0;
+			cartItems = 0;
+			document.getElementById('total-price').innerText = '0.00';
+			document.getElementById('receipt').innerHTML = `
+			<li class="list-group-item text-muted text-center py-4" id="empty-cart-msg">
+				<i>🛒 Відскануйте перший товар...</i>
+			</li>`;
+			}
+		</script>
+	</body>
+</html>
